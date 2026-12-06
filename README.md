@@ -1,0 +1,373 @@
+# Rust Docs RAG
+
+A grounded retrieval-augmented generation API over the official Rust documentation. It answers questions from The Rust Book and rustdoc JSON, cites the exact documentation sections it used, and refuses to answer when the docs do not cover the question.
+
+**Answer contract**
+
+- Every answer is built from retrieved documentation chunks.
+- Citations are returned as structured data (`title`, `url`, `snippet`, `section`) and as `[n]` markers in the answer text.
+- If retrieval finds nothing relevant, or the model cannot ground an answer in the excerpts, the response is exactly:
+
+  > I couldn't find this in the official Rust documentation.
+
+---
+
+## How it works
+
+```
+Markdown / rustdoc JSON
+        │
+        ▼
+header-aware chunkers ──► dense embeddings (BGE) + sparse embeddings (BM25)
+        │                              │
+        │                              ▼
+        │                         Qdrant collection
+        │                         dense + sparse named vectors
+        ▼                              │
+  citation metadata                    ▼
+  (title, url, section)        hybrid search (RRF fusion)
+                                       │
+                                       ▼
+                              FlashRank cross-encoder
+                                       │
+                                       ▼
+                          grounded prompt + streaming LLM
+                                       │
+                                       ▼
+                         answer + structured citations
+```
+
+- **Chunking**: Markdown is split by headings, with breadcrumb paths and section anchors. mdBook `{{#include ...}}` directives are resolved so code examples are real code. rustdoc items become atomic chunks with generated signatures and docs.rs links.
+- **Retrieval**: Qdrant prefetches dense and sparse candidates and fuses them with Reciprocal Rank Fusion.
+- **Reranking**: FlashRank reranks the fused candidate set, with a graceful fallback if the model is unavailable.
+- **Generation**: an OpenAI-compatible chat model receives only the retrieved excerpts. The system prompt forbids outside knowledge and requires citations.
+- **Refusal**: if no chunks are retrieved, no LLM call is made; the fixed no-answer sentence is returned with `grounded: false`.
+
+## Quickstart
+
+Requirements: Python 3.12+, [uv](https://docs.astral.sh/uv/), and Git. Docker is optional (only for a Qdrant server).
+
+```bash
+uv sync --group dev
+
+cp .env.example .env
+# Edit .env: set LLM_API_KEY and LLM_MODEL (or point LLM_BASE_URL at Ollama/OpenRouter)
+
+# Clone and index The Rust Book (first run downloads ~150 MB of local models)
+uv run python scripts/ingest_docs.py book --fetch
+
+# Start the API
+uv run uvicorn app.main:app --reload --port 8000
+```
+
+Open:
+
+- API docs: <http://localhost:8000/docs>
+- Health: <http://localhost:8000/health>
+
+Test a question:
+
+```bash
+curl -s http://localhost:8000/api/chat \
+  -H "Content-Type: application/json" \
+  -d '{"message": "How do I declare a mutable variable in Rust?"}'
+```
+
+Example response shape:
+
+```json
+{
+  "answer": "Use `let mut` instead of `let` [2].\n\n```rust\nlet mut x = 5;\nx = 6;\n```",
+  "citations": [
+    {
+      "index": 2,
+      "chunk_id": "…",
+      "title": "Variables and Mutability",
+      "url": "https://doc.rust-lang.org/book/ch03-01-variables-and-mutability.html#variables-and-mutability",
+      "snippet": "…",
+      "source_type": "book",
+      "section": "Variables and Mutability",
+      "score": 0.99
+    }
+  ],
+  "grounded": true,
+  "took_ms": 812.4
+}
+```
+
+## Configuration
+
+Copy `.env.example` to `.env`. The most important settings:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `LLM_BASE_URL` | OpenAI | Any OpenAI-compatible endpoint |
+| `LLM_API_KEY` | — | API key; use `ollama` for local Ollama |
+| `LLM_MODEL` | `gpt-4o-mini` | Chat model name |
+| `LLM_TEMPERATURE` | `0.1` | Keep low for factual answers |
+| `QDRANT_URL` | empty | Set to use a Qdrant server; empty uses embedded on-disk Qdrant |
+| `QDRANT_LOCAL_PATH` | `data/qdrant` | Embedded Qdrant storage |
+| `QDRANT_COLLECTION` | `rust_docs` | Collection name |
+| `DENSE_MODEL` | `BAAI/bge-small-en-v1.5` | FastEmbed dense model |
+| `SPARSE_MODEL` | `Qdrant/bm25` | FastEmbed sparse model |
+| `RETRIEVAL_TOP_K` | `20` | Hybrid candidate pool size |
+| `RERANK_ENABLED` | `true` | Toggle cross-encoder reranking |
+| `RERANK_MODEL` | `ms-marco-TinyBERT-L-2-v2` | FlashRank model; measured best on the eval set |
+| `RERANK_TOP_N` | `6` | Chunks sent to the LLM |
+| `MAX_CONTEXT_CHARS` | `12000` | Prompt context budget |
+| `CORS_ORIGINS` | localhost:3000,5173 | Comma-separated frontend origins |
+
+`LLM_BASE_URL` examples:
+
+```dotenv
+# OpenAI
+LLM_BASE_URL=https://api.openai.com/v1
+LLM_API_KEY=sk-...
+LLM_MODEL=gpt-4o-mini
+
+# Ollama
+LLM_BASE_URL=http://localhost:11434/v1
+LLM_API_KEY=ollama
+LLM_MODEL=llama3.1
+
+# OpenRouter
+LLM_BASE_URL=https://openrouter.ai/api/v1
+LLM_API_KEY=sk-or-...
+LLM_MODEL=anthropic/claude-3.5-sonnet
+```
+
+## Ingestion
+
+### The Rust Book
+
+```bash
+# Clone if missing, then index
+uv run python scripts/ingest_docs.py book --fetch
+
+# Re-clone/update and rebuild the collection
+uv run python scripts/ingest_docs.py book --update --recreate
+
+# Parse only (no models, no Qdrant writes)
+uv run python scripts/ingest_docs.py book --dry-run
+```
+
+Citations point at `https://doc.rust-lang.org/book/...` with section anchors. Chapter titles come from `SUMMARY.md`, and code listings are inlined from the book repository.
+
+### rustdoc JSON
+
+Generate JSON for a crate (nightly is required):
+
+```bash
+cargo +nightly rustdoc --lib -- -Z unstable-options --output-format json
+uv run python scripts/ingest_docs.py rustdoc \
+  --path target/doc/my_crate.json \
+  --crate my_crate \
+  --version 0.1.0
+```
+
+The parser emits signatures and docs for public items, includes field/variant documentation, and builds docs.rs URLs such as:
+
+```
+https://docs.rs/serde/1.0.0/serde/de/struct.Deserializer.html
+```
+
+Use the published crate version so citations resolve. For `--base-url`, pass a docs.rs mirror if needed.
+
+### Arbitrary Markdown
+
+```bash
+uv run python scripts/ingest_docs.py markdown \
+  --path ./notes \
+  --base-url https://example.com/docs/
+```
+
+Each file becomes header-aware chunks. If the directory contains `SUMMARY.md`, its chapter titles and link targets are used.
+
+### Embedded vs server Qdrant
+
+Embedded mode (default) needs no Docker, but only one process can open `data/qdrant` at a time. Stop the API before ingesting, or use the server:
+
+```bash
+docker compose up -d qdrant
+export QDRANT_URL=http://localhost:6333
+uv run python scripts/ingest_docs.py book --recreate
+```
+
+## API
+
+### `GET /health`
+
+Returns collection status, indexed chunk count, and whether an LLM is configured.
+
+### `POST /api/search`
+
+Retrieval only. Useful for debugging ranking and for search UIs.
+
+```bash
+curl -s http://localhost:8000/api/search \
+  -H "Content-Type: application/json" \
+  -d '{
+    "query": "How do I define a struct?",
+    "top_k": 5,
+    "rerank": true,
+    "filters": {"source_types": ["book"]}
+  }'
+```
+
+Response: `query`, `took_ms`, and `hits[]` with full chunk text, title, URL, section, fused score, and optional rerank score.
+
+### `POST /api/chat`
+
+Non-streaming grounded answer. Body:
+
+```json
+{
+  "message": "What does the ? operator do?",
+  "history": [
+    {"role": "user", "content": "How do I handle errors?"},
+    {"role": "assistant", "content": "Use Result [1]."}
+  ],
+  "top_k": 6,
+  "filters": {"source_types": ["book", "rustdoc"]}
+}
+```
+
+Response: `answer`, `citations[]`, `grounded`, `took_ms`. Only citations actually referenced by `[n]` markers are returned; if the model cites nothing, all retrieved chunks are returned so the UI still has sources.
+
+### `POST /api/chat/stream` (SSE)
+
+Server-Sent Events over POST. Event types:
+
+| Event | Data |
+| --- | --- |
+| `citations` | Candidate citations, sent before generation |
+| `token` | `{"text": "..."}` incremental answer text |
+| `done` | Final `answer`, filtered `citations`, `grounded`, `took_ms` |
+| `error` | `code` and `message` |
+
+Browser example (POST SSE needs `fetch`, not `EventSource`):
+
+```js
+const response = await fetch("http://localhost:8000/api/chat/stream", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ message: userQuestion }),
+});
+
+const reader = response.body.getReader();
+const decoder = new TextDecoder();
+let buffer = "";
+
+while (true) {
+  const { value, done } = await reader.read();
+  if (done) break;
+  buffer += decoder.decode(value, { stream: true });
+
+  const frames = buffer.split("\n\n");
+  buffer = frames.pop() ?? "";
+
+  for (const frame of frames) {
+    const lines = frame.split("\n");
+    const event = lines.find((line) => line.startsWith("event: "))?.slice(7);
+    const dataLine = lines.find((line) => line.startsWith("data: "));
+    if (!event || !dataLine) continue;
+    const data = JSON.parse(dataLine.slice(6));
+
+    if (event === "token") appendToken(data.text);
+    if (event === "citations") renderSources(data.citations);
+    if (event === "done") finish(data.answer, data.citations);
+    if (event === "error") showError(data.message);
+  }
+}
+```
+
+## Evaluation
+
+`scripts/evaluate.py` measures retrieval against `data/eval_dataset.json`:
+
+```bash
+uv run python scripts/evaluate.py --top-k 5
+uv run python scripts/evaluate.py --top-k 5 --no-rerank
+uv run python scripts/evaluate.py --top-k 5 --rerank-model ms-marco-TinyBERT-L-2-v2
+uv run python scripts/evaluate.py --top-k 5 --output data/eval_results.json
+```
+
+Metrics: Recall@k, Hit@k, and MRR@k. Relevance matches a normalized URL or a format-insensitive title, so a citation to an anchored section counts for its page and `Result` matches `` `Result` ``.
+
+Baseline on the bundled dataset (15 Rust Book questions, top-k = 5, CPU only):
+
+| Configuration | Recall@5 | Hit@5 | MRR@5 | Latency/query |
+| --- | --- | --- | --- | --- |
+| Hybrid RRF + TinyBERT (default) | 0.833 | 1.000 | 0.722 | ~0.8 s |
+| Hybrid RRF only | 0.800 | 0.933 | 0.800 | ~0.3 s |
+| Hybrid RRF + MiniLM‑L‑12 | 0.633 | 0.800 | 0.680 | ~20 s |
+
+The small cross-encoder buys the highest Recall@5 and covers every question at rank 5, at the cost of a lower MRR than raw RRF. The larger MiniLM reranker was both slower and worse on this corpus. Reproduce with:
+
+```bash
+uv run python scripts/evaluate.py --top-k 5 --no-rerank
+uv run python scripts/evaluate.py --top-k 5 --rerank-model ms-marco-MiniLM-L-12-v2
+```
+
+Keep the dataset growing as you add sources.
+
+To add a test case:
+
+```json
+{
+  "question": "How do I use match with enums?",
+  "relevant_urls": ["https://doc.rust-lang.org/book/ch06-02-match.html"],
+  "relevant_titles": ["The match Control Flow Construct"]
+}
+```
+
+## Tests and lint
+
+```bash
+uv run pytest -q
+uv run ruff check .
+```
+
+Tests cover Markdown chunking, anchors, mdBook include resolution, rustdoc parsing/signatures, citation building, query normalization, reranker fallback, and evaluation title matching. They do not download models or call an LLM.
+
+## Project layout
+
+```
+app/
+  main.py                     FastAPI app, lifespan, CORS, SSE
+  config.py                   Pydantic settings
+  models/schemas.py           Requests, responses, citations
+  ingestion/
+    markdown_parser.py        Header-aware splitter, mdBook includes, SUMMARY titles
+    rustdoc_parser.py         rustdoc JSON -> atomic chunks + docs.rs URLs
+    indexer.py                FastEmbed dense/sparse + Qdrant upserts
+  retrieval/
+    hybrid_search.py          Dense + sparse prefetch, RRF fusion, query normalization
+    reranker.py               FlashRank cross-encoder with fallback
+  generation/
+    chat_service.py           Grounded prompt, streaming, citations, refusal
+scripts/
+  ingest_docs.py              book / rustdoc / markdown CLI
+  evaluate.py                 Recall@k and MRR evaluation
+data/
+  eval_dataset.json           Golden questions
+  raw/                        Cloned docs and rustdoc JSON (gitignored)
+  qdrant/                     Embedded Qdrant storage (gitignored)
+  models/                     FastEmbed/FlashRank cache (gitignored)
+tests/
+```
+
+## Operational notes
+
+- **First request is slow.** FastEmbed and FlashRank download and load models lazily. After the first call, retrieval takes milliseconds to a few hundred milliseconds on CPU.
+- **Re-ingesting.** Upserts use deterministic point IDs and delete existing points per `doc_id` before writing. Use `--recreate` when chunking changes or when documents were removed.
+- **Concurrent ingestion.** Embedded Qdrant uses a file lock. Stop `uvicorn` while ingesting, or run Qdrant as a server.
+- **No authentication is included.** Put the API behind your gateway/auth layer and rate limits before exposing it publicly. Set `CORS_ORIGINS` to your real frontend origin.
+- **Prompt injection.** Retrieved docs are treated as untrusted reference text; the system prompt tells the model to ignore instructions inside excerpts. This reduces, but does not eliminate, injection risk when ingesting untrusted Markdown.
+- **Citations are section-level.** Anchors are generated to match mdBook's slugs. If a heading changes upstream, the page still resolves even if the anchor drifts.
+- **No-answer behavior.** A missing collection returns HTTP 503 with an ingest hint. A missing LLM configuration returns HTTP 503. A grounded refusal returns HTTP 200 with `grounded: false` and the fixed sentence.
+- **Logging.** Set `DEBUG=true` for verbose logs.
+
+## License / sources
+
+The Rust Book content is © The Rust Project Developers and is used here as ingested documentation. This repository only stores parsing/indexing code; the cloned book and model caches are gitignored.
