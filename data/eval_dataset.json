@@ -1,0 +1,107 @@
+[
+  {
+    "question": "How do I declare a mutable variable in Rust?",
+    "relevant_urls": [
+      "https://doc.rust-lang.org/book/ch03-01-variables-and-mutability.html"
+    ],
+    "relevant_titles": ["Variables and Mutability"]
+  },
+  {
+    "question": "What is the difference between an array and a tuple?",
+    "relevant_urls": [
+      "https://doc.rust-lang.org/book/ch03-02-data-types.html"
+    ],
+    "relevant_titles": ["Data Types"]
+  },
+  {
+    "question": "How does Rust ownership work?",
+    "relevant_urls": [
+      "https://doc.rust-lang.org/book/ch04-01-what-is-ownership.html"
+    ],
+    "relevant_titles": ["What is Ownership?"]
+  },
+  {
+    "question": "What is a slice in Rust?",
+    "relevant_urls": [
+      "https://doc.rust-lang.org/book/ch04-03-slices.html"
+    ],
+    "relevant_titles": ["The Slice Type"]
+  },
+  {
+    "question": "How do I define a struct and create an instance of it?",
+    "relevant_urls": [
+      "https://doc.rust-lang.org/book/ch05-01-defining-structs.html"
+    ],
+    "relevant_titles": ["Defining and Instantiating Structs"]
+  },
+  {
+    "question": "How do I use match with enums?",
+    "relevant_urls": [
+      "https://doc.rust-lang.org/book/ch06-02-match.html"
+    ],
+    "relevant_titles": ["The match Control Flow Construct"]
+  },
+  {
+    "question": "How do I store a list of values of the same type?",
+    "relevant_urls": [
+      "https://doc.rust-lang.org/book/ch08-01-vectors.html"
+    ],
+    "relevant_titles": ["Storing Lists of Values with Vectors"]
+  },
+  {
+    "question": "How do I handle a recoverable error with Result?",
+    "relevant_urls": [
+      "https://doc.rust-lang.org/book/ch09-02-recoverable-errors-with-result.html"
+    ],
+    "relevant_titles": ["Recoverable Errors with Result"]
+  },
+  {
+    "question": "What are traits in Rust?",
+    "relevant_urls": [
+      "https://doc.rust-lang.org/book/ch10-02-traits.html"
+    ],
+    "relevant_titles": ["Defining Shared Behavior with Traits"]
+  },
+  {
+    "question": "How do I write a unit test?",
+    "relevant_urls": [
+      "https://doc.rust-lang.org/book/ch11-01-writing-tests.html"
+    ],
+    "relevant_titles": ["How to Write Tests"]
+  },
+  {
+    "question": "How do I read the contents of a file?",
+    "relevant_urls": [
+      "https://doc.rust-lang.org/book/ch12-02-reading-a-file.html"
+    ],
+    "relevant_titles": ["Reading a File"]
+  },
+  {
+    "question": "What does the question mark operator do in error handling?",
+    "relevant_urls": [
+      "https://doc.rust-lang.org/book/ch09-02-recoverable-errors-with-result.html"
+    ],
+    "relevant_titles": ["Recoverable Errors with Result"]
+  },
+  {
+    "question": "How do I install Rust with rustup?",
+    "relevant_urls": [
+      "https://doc.rust-lang.org/book/ch01-01-installation.html"
+    ],
+    "relevant_titles": ["Installation"]
+  },
+  {
+    "question": "How do I create a new Cargo project?",
+    "relevant_urls": [
+      "https://doc.rust-lang.org/book/ch01-03-hello-cargo.html"
+    ],
+    "relevant_titles": ["Hello, Cargo!"]
+  },
+  {
+    "question": "What is a closure in Rust?",
+    "relevant_urls": [
+      "https://doc.rust-lang.org/book/ch13-01-closures.html"
+    ],
+    "relevant_titles": ["Closures"]
+  }
+]
