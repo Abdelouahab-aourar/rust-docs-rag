@@ -1,0 +1,1 @@
+"""Rust documentation RAG service."""
