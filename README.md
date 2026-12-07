@@ -45,16 +45,18 @@ header-aware chunkers ──► dense embeddings (BGE) + sparse embeddings (BM25
 
 ## Quickstart
 
-Requirements: Python 3.12+, [uv](https://docs.astral.sh/uv/), and Git. Docker is optional (only for a Qdrant server).
+Requirements: Python 3.12+, [uv](https://docs.astral.sh/uv/), Git, and a reachable Qdrant instance (Qdrant Cloud or a self-hosted server).
 
 ```bash
 uv sync --group dev
 
 cp .env.example .env
-# Edit .env: set LLM_API_KEY and LLM_MODEL (or point LLM_BASE_URL at Ollama/OpenRouter)
+# Edit .env:
+#   QDRANT_URL / QDRANT_API_KEY  (required)
+#   LLM_BASE_URL / LLM_API_KEY / LLM_MODEL
 
 # Clone and index The Rust Book (first run downloads ~150 MB of local models)
-uv run python scripts/ingest_docs.py book --fetch
+uv run python scripts/ingest_docs.py book --fetch --recreate
 
 # Start the API
 uv run uvicorn app.main:app --reload --port 8000
@@ -105,8 +107,8 @@ Copy `.env.example` to `.env`. The most important settings:
 | `LLM_API_KEY` | — | API key; use `ollama` for local Ollama |
 | `LLM_MODEL` | `gpt-4o-mini` | Chat model name |
 | `LLM_TEMPERATURE` | `0.1` | Keep low for factual answers |
-| `QDRANT_URL` | empty | Set to use a Qdrant server; empty uses embedded on-disk Qdrant |
-| `QDRANT_LOCAL_PATH` | `data/qdrant` | Embedded Qdrant storage |
+| `QDRANT_URL` | — (required) | Qdrant service endpoint, e.g. `https://xyz.cloud.qdrant.io:6333` |
+| `QDRANT_API_KEY` | — | Qdrant API key (leave empty for keyless self-hosted) |
 | `QDRANT_COLLECTION` | `rust_docs` | Collection name |
 | `DENSE_MODEL` | `BAAI/bge-small-en-v1.5` | FastEmbed dense model |
 | `SPARSE_MODEL` | `Qdrant/bm25` | FastEmbed sparse model |
@@ -183,15 +185,17 @@ uv run python scripts/ingest_docs.py markdown \
 
 Each file becomes header-aware chunks. If the directory contains `SUMMARY.md`, its chapter titles and link targets are used.
 
-### Embedded vs server Qdrant
+### Qdrant setup
 
-Embedded mode (default) needs no Docker, but only one process can open `data/qdrant` at a time. Stop the API before ingesting, or use the server:
+The service talks to a Qdrant server; embedded/on-disk mode and Docker Compose are not included. Point `QDRANT_URL` at Qdrant Cloud or a self-hosted instance, set `QDRANT_API_KEY` if your deployment requires one, then ingest:
 
 ```bash
-docker compose up -d qdrant
-export QDRANT_URL=http://localhost:6333
-uv run python scripts/ingest_docs.py book --recreate
+export QDRANT_URL=https://xyz.cloud.qdrant.io:6333
+export QDRANT_API_KEY=...
+uv run python scripts/ingest_docs.py book --fetch --recreate
 ```
+
+Payload indexes on `doc_id`, `source_type`, and `crate` are created automatically with the collection. If `QDRANT_URL` is missing, the API and CLI fail with a clear configuration error.
 
 ## API
 
@@ -352,7 +356,6 @@ scripts/
 data/
   eval_dataset.json           Golden questions
   raw/                        Cloned docs and rustdoc JSON (gitignored)
-  qdrant/                     Embedded Qdrant storage (gitignored)
   models/                     FastEmbed/FlashRank cache (gitignored)
 tests/
 ```
@@ -361,7 +364,7 @@ tests/
 
 - **First request is slow.** FastEmbed and FlashRank download and load models lazily. After the first call, retrieval takes milliseconds to a few hundred milliseconds on CPU.
 - **Re-ingesting.** Upserts use deterministic point IDs and delete existing points per `doc_id` before writing. Use `--recreate` when chunking changes or when documents were removed.
-- **Concurrent ingestion.** Embedded Qdrant uses a file lock. Stop `uvicorn` while ingesting, or run Qdrant as a server.
+- **Shared Qdrant.** Ingestion and the API can run at the same time against the same Qdrant service; keep `QDRANT_URL` and `QDRANT_API_KEY` consistent between them.
 - **No authentication is included.** Put the API behind your gateway/auth layer and rate limits before exposing it publicly. Set `CORS_ORIGINS` to your real frontend origin.
 - **Prompt injection.** Retrieved docs are treated as untrusted reference text; the system prompt tells the model to ignore instructions inside excerpts. This reduces, but does not eliminate, injection risk when ingesting untrusted Markdown.
 - **Citations are section-level.** Anchors are generated to match mdBook's slugs. If a heading changes upstream, the page still resolves even if the anchor drifts.

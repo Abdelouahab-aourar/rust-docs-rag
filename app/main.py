@@ -54,7 +54,7 @@ async def lifespan(app: FastAPI):
         "Starting %s | collection=%s | qdrant=%s",
         settings.app_name,
         settings.qdrant_collection,
-        settings.qdrant_location,
+        settings.qdrant_url,
     )
     try:
         yield

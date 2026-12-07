@@ -19,10 +19,9 @@ class Settings(BaseSettings):
     api_prefix: str = "/api"
     cors_origins: str = "http://localhost:3000,http://localhost:5173"
 
-    # Qdrant. If qdrant_url is empty, embedded on-disk mode is used.
+    # Qdrant server (Qdrant Cloud or self-hosted). QDRANT_URL is required.
     qdrant_url: str | None = None
     qdrant_api_key: str | None = None
-    qdrant_local_path: str = "data/qdrant"
     qdrant_collection: str = "rust_docs"
 
     # Local embedding models (FastEmbed).
@@ -55,10 +54,6 @@ class Settings(BaseSettings):
     @property
     def llm_configured(self) -> bool:
         return bool(self.llm_api_key or self.llm_base_url)
-
-    @property
-    def qdrant_location(self) -> str:
-        return self.qdrant_url or f"local:{self.qdrant_local_path}"
 
 
 @lru_cache

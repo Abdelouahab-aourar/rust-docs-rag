@@ -12,7 +12,5 @@ wheels/
 
 # Local data / model caches
 data/raw/
-data/qdrant/
-data/qdrant_storage/
 data/models/
 data/eval_results.json

@@ -6,7 +6,6 @@ import logging
 import threading
 import uuid
 from collections.abc import Iterable, Sequence
-from pathlib import Path
 
 from qdrant_client import QdrantClient, models
 
@@ -20,15 +19,17 @@ SPARSE_VECTOR = "sparse"
 
 
 def create_qdrant_client(settings: Settings) -> QdrantClient:
-    """Connect to a Qdrant server or fall back to embedded on-disk mode."""
-    if settings.qdrant_url:
-        return QdrantClient(
-            url=settings.qdrant_url,
-            api_key=settings.qdrant_api_key or None,
-            timeout=30,
+    """Connect to the configured Qdrant server."""
+    if not settings.qdrant_url:
+        raise RuntimeError(
+            "QDRANT_URL is required. Point it at your Qdrant service, for example "
+            "https://your-cluster.cloud.qdrant.io:6333, and set QDRANT_API_KEY if needed."
         )
-    Path(settings.qdrant_local_path).mkdir(parents=True, exist_ok=True)
-    return QdrantClient(path=settings.qdrant_local_path)
+    return QdrantClient(
+        url=settings.qdrant_url,
+        api_key=settings.qdrant_api_key or None,
+        timeout=30,
+    )
 
 
 class EmbeddingProvider:
@@ -185,9 +186,6 @@ class Indexer:
             },
         )
         for field in ("doc_id", "source_type", "crate"):
-            if not self.settings.qdrant_url:
-                # Embedded Qdrant ignores payload indexes and warns loudly.
-                break
             try:
                 self.client.create_payload_index(
                     collection_name=self.collection,
@@ -195,7 +193,7 @@ class Indexer:
                     field_schema=models.PayloadSchemaType.KEYWORD,
                     wait=True,
                 )
-            except Exception as exc:  # local mode may not persist indexes
+            except Exception as exc:
                 logger.debug("Could not create payload index %s: %s", field, exc)
 
     def delete_doc_ids(self, doc_ids: Iterable[str]) -> None:
