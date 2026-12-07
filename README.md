@@ -232,7 +232,7 @@ Non-streaming grounded answer. Body:
 }
 ```
 
-Response: `answer`, `citations[]`, `grounded`, `took_ms`. Only citations actually referenced by `[n]` markers are returned; if the model cites nothing, all retrieved chunks are returned so the UI still has sources.
+Response: `answer`, `citations[]`, `grounded`, `took_ms`. Only citations actually referenced by `[n]` markers are returned; if the model gives an answer without citing anything, all retrieved chunks are returned so the UI still has sources. A refusal returns an empty `citations` list with `grounded: false`.
 
 ### `POST /api/chat/stream` (SSE)
 

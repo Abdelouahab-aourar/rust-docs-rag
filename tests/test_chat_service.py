@@ -65,6 +65,22 @@ def test_diversify_caps_chunks_per_page():
     assert [item.chunk_id for item in selected] == ["chunk-1", "chunk-2", "chunk-4"]
 
 
+def test_refusal_returns_no_citations():
+    service = ChatService(Settings(), None, None)  # type: ignore[arg-type]
+    citations = service.build_citations([make_hit(1), make_hit(2)])
+
+    assert service.final_citations(NO_ANSWER_MESSAGE, citations) == []
+
+
+def test_grounded_answer_without_markers_keeps_all_citations():
+    service = ChatService(Settings(), None, None)  # type: ignore[arg-type]
+    citations = service.build_citations([make_hit(1), make_hit(2)])
+
+    final = service.final_citations("Use ownership rules.", citations)
+
+    assert [citation.index for citation in final] == [1, 2]
+
+
 def test_no_answer_prompt_uses_exact_sentence():
     assert NO_ANSWER_MESSAGE in SYSTEM_PROMPT
     assert "only" in SYSTEM_PROMPT.lower()

@@ -165,6 +165,13 @@ class ChatService:
         selected = [citation for citation in citations if citation.index in cited]
         return selected or citations
 
+    @classmethod
+    def final_citations(cls, answer: str, citations: list[Citation]) -> list[Citation]:
+        """Refusals carry no sources; otherwise fall back to all when uncited."""
+        if answer == NO_ANSWER_MESSAGE:
+            return []
+        return cls.cited_citations(answer, citations)
+
     # ------------------------------------------------------------------
     # LLM
     # ------------------------------------------------------------------
@@ -239,7 +246,7 @@ class ChatService:
         grounded = answer != NO_ANSWER_MESSAGE
         return ChatResponse(
             answer=answer,
-            citations=self.cited_citations(answer, citations),
+            citations=self.final_citations(answer, citations),
             grounded=grounded,
             took_ms=round((time.perf_counter() - started) * 1000, 1),
         )
@@ -293,7 +300,7 @@ class ChatService:
             raise LLMError(f"LLM streaming request failed: {exc}") from exc
 
         answer = "".join(parts).strip() or NO_ANSWER_MESSAGE
-        final_citations = self.cited_citations(answer, citations)
+        final_citations = self.final_citations(answer, citations)
         yield {
             "type": "done",
             "answer": answer,
