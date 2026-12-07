@@ -187,8 +187,6 @@ async def chat(payload: ChatRequest, request: Request) -> ChatResponse:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except LLMError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
-    except HTTPException:
-        raise
     except Exception as exc:
         logger.exception("Chat failed")
         raise HTTPException(status_code=500, detail=f"Chat failed: {exc}") from exc

@@ -13,7 +13,6 @@ dependencies = [
     "fastembed>=0.4.2",
     "openai>=1.54",
     "flashrank>=0.2.10",
-    "httpx>=0.27",
 ]
 
 [dependency-groups]

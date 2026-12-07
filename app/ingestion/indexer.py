@@ -71,10 +71,6 @@ class EmbeddingProvider:
         return self._sparse
 
     @property
-    def loaded(self) -> bool:
-        return self._dense is not None and self._sparse is not None
-
-    @property
     def dimension(self) -> int:
         if self._dimension is None:
             with self._lock:

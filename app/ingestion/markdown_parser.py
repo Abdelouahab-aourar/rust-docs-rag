@@ -288,16 +288,13 @@ def parse_summary(summary_path: Path) -> dict[str, SummaryEntry]:
     return mapping
 
 
-def _url_path_for(doc_id: str, mapping: dict[str, SummaryEntry]) -> str:
+def _url_path_for(doc_id: str) -> str:
+    """Map a Markdown path to the HTML path mdBook publishes."""
     normalized = doc_id.replace("\\", "/").removeprefix("./")
-    if normalized in mapping:
-        return mapping[normalized].url_path
-    if Path(normalized).name in mapping:
-        return mapping[Path(normalized).name].url_path
-
     path = Path(normalized)
     if path.name == "README.md":
-        return (path.parent / "index.html").as_posix() if path.parent != Path(".") else "index.html"
+        parent = path.parent
+        return (parent / "index.html").as_posix() if parent != Path(".") else "index.html"
     return path.with_suffix(".html").as_posix()
 
 
@@ -341,7 +338,7 @@ def parse_markdown_file(
     doc_title = h1_title or title_override or path.stem.replace("-", " ").title()
     prepend_root = bool(title_override) and not h1_title
     if url_path is None:
-        url_path = _url_path_for(doc_id, {})
+        url_path = _url_path_for(doc_id)
     base = base_url.rstrip("/")
     anchor_counts: dict[str, int] = {}
 
@@ -426,7 +423,7 @@ def parse_markdown_tree(
                 root=source_root,
                 base_url=base_url,
                 source_type=source_type,
-                url_path=entry.url_path if entry else _url_path_for(doc_id, {}),
+                url_path=entry.url_path if entry else _url_path_for(doc_id),
                 title_override=entry.title if entry else None,
                 max_chars=max_chars,
             )
