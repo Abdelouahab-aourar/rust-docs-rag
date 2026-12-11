@@ -1,5 +1,10 @@
 # Rust Docs RAG
 
+[![CI](https://github.com/Abdelouahab-aourar/rust-docs-rag/actions/workflows/ci.yml/badge.svg)](https://github.com/Abdelouahab-aourar/rust-docs-rag/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)](pyproject.toml)
+[![Vector store: Pinecone](https://img.shields.io/badge/vector%20store-Pinecone-1B1B1F.svg)](https://www.pinecone.io/)
+
 A grounded retrieval-augmented generation API over the official Rust documentation. It answers questions from The Rust Book and rustdoc JSON, cites the exact documentation sections it used, and refuses to answer when the docs do not cover the question.
 
 **Answer contract**
@@ -9,6 +14,15 @@ A grounded retrieval-augmented generation API over the official Rust documentati
 - If retrieval finds nothing relevant, or the model cannot ground an answer in the excerpts, the response is exactly:
 
   > I couldn't find this in the official Rust documentation.
+
+**Documentation**
+
+| Document | Read it for |
+| --- | --- |
+| [docs/INSTALLATION.md](docs/INSTALLATION.md) | Prerequisites, Pinecone and LLM setup, first ingest, verification, troubleshooting |
+| [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | Every environment variable and the tuning workflow |
+| [docs/API.md](docs/API.md) | Endpoint contracts, schemas, errors, and the SSE event protocol |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Request flow, module map, design tradeoffs, limitations |
 
 ---
 
@@ -369,7 +383,9 @@ data/
   eval_dataset.json           Golden questions
   raw/                        Cloned docs and rustdoc JSON (gitignored)
   models/                     FastEmbed/FlashRank cache (gitignored)
-tests/
+tests/                        Offline unit tests
+docs/                         Installation, configuration, API, architecture
+.github/                      CI workflow, issue and PR templates
 ```
 
 ## Operational notes
@@ -381,8 +397,17 @@ tests/
 - **Prompt injection.** Retrieved docs are treated as untrusted reference text; the system prompt tells the model to ignore instructions inside excerpts. This reduces, but does not eliminate, injection risk when ingesting untrusted Markdown.
 - **Citations are section-level.** Anchors are generated to match mdBook's slugs. If a heading changes upstream, the page still resolves even if the anchor drifts.
 - **No-answer behavior.** A missing index returns HTTP 503 with an ingest hint. A missing LLM configuration returns HTTP 503. A grounded refusal returns HTTP 200 with `grounded: false` and the fixed sentence.
+- **Empty results.** `/api/search` returns `200` with `"hits": []` when nothing matches, including when a filter value matches no chunk (for example `crate` on Book content, which has no crate metadata). Check `/health` and the filter values before suspecting retrieval.
 - **Logging.** Set `DEBUG=true` for verbose logs.
 
-## License / sources
+## Contributing
 
-The Rust Book content is © The Rust Project Developers and is used here as ingested documentation. This repository only stores parsing/indexing code; the cloned book and model caches are gitignored.
+Issues and pull requests are welcome. Before opening a pull request, run `uv run pytest -q` and `uv run ruff check .`. For retrieval changes, include `uv run python scripts/evaluate.py --top-k 5` numbers before and after, and note which index you measured against.
+
+## License
+
+[MIT](LICENSE) © 2026 Abdelouahab-aourar.
+
+## Sources and attribution
+
+The Rust Book content is © The Rust Project Developers and rustdoc content belongs to the respective crate authors; both are used here as ingested documentation. This repository stores only parsing, indexing, and serving code. Cloned documentation and model caches are gitignored and are not redistributed.
