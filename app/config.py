@@ -1,5 +1,6 @@
 from functools import lru_cache
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -19,10 +20,11 @@ class Settings(BaseSettings):
     api_prefix: str = "/api"
     cors_origins: str = "http://localhost:3000,http://localhost:5173"
 
-    # Qdrant server (Qdrant Cloud or self-hosted). QDRANT_URL is required.
-    qdrant_url: str | None = None
-    qdrant_api_key: str | None = None
-    qdrant_collection: str = "rust_docs"
+    # Pinecone serverless index. PINECONE_API_KEY is required.
+    pinecone_api_key: str | None = None
+    pinecone_index: str = "rust-docs"
+    pinecone_cloud: str = "aws"
+    pinecone_region: str = "us-east-1"
 
     # Local embedding models (FastEmbed).
     dense_model: str = "BAAI/bge-small-en-v1.5"
@@ -32,8 +34,12 @@ class Settings(BaseSettings):
 
     # Retrieval.
     retrieval_top_k: int = 20
+    # Convex combination of the hybrid query: alpha * dense + (1 - alpha) * sparse.
+    # Higher favors semantic similarity, lower favors keyword matching. Must be > 0
+    # because a dense Pinecone index rejects a query without a dense vector.
+    hybrid_alpha: float = Field(default=0.5, gt=0.0, le=1.0)
     # Measured on data/eval_dataset.json: a small cross-encoder improves Recall@5
-    # and Hit@5 over hybrid RRF alone, while a larger one was slower and worse.
+    # and Hit@5 over hybrid retrieval alone, while a larger one was slower and worse.
     rerank_enabled: bool = True
     rerank_model: str = "ms-marco-TinyBERT-L-2-v2"
     rerank_top_n: int = 6
