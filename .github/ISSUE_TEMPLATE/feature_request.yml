@@ -1,0 +1,54 @@
+name: Feature request
+description: Propose a capability, a source, or a retrieval improvement.
+title: "feat: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Retrieval changes are easier to accept with evidence. If you can, include
+        Recall@5 / MRR@5 numbers from `scripts/evaluate.py`.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What can't you do today, or what is wrong with current behavior?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: The behavior or API you want. Mention alternatives you considered.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Retrieval / ranking
+        - Ingestion / new source
+        - Chat / generation
+        - API surface
+        - Evaluation
+        - Tooling / docs
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: impact
+    attributes:
+      label: Impact and tradeoffs
+      description: Who benefits, and what gets slower, costlier, or more complex?
+
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: Contribution
+      options:
+        - label: I am willing to open a pull request for this

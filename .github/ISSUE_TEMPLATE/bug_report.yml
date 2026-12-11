@@ -1,0 +1,82 @@
+name: Bug report
+description: Something is broken, misleading, or crashes.
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Please redact API keys, Pinecone hosts, and any
+        private data before pasting logs.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: The actual behavior, including error messages or HTTP responses.
+      placeholder: "POST /api/search returns 200 with an empty hits array…"
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Commands, request bodies, and the smallest sequence that shows the problem.
+      placeholder: |
+        1. uv run python scripts/ingest_docs.py book --fetch
+        2. uv run uvicorn app.main:app --port 8000
+        3. curl -s localhost:8000/api/search -d '{...}'
+    validations:
+      required: true
+
+  - type: textarea
+    id: health
+    attributes:
+      label: /health output
+      render: json
+      placeholder: '{"status": "ok", "indexed_chunks": 1234, …}'
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs
+      description: The uvicorn console output around the failure. Warnings matter — for example "Hybrid query failed".
+      render: text
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Retrieval / search quality
+        - Ingestion / chunking
+        - Chat / generation / citations
+        - API / configuration
+        - Documentation
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Commit or version
+      placeholder: "66ff668 or 0.1.0"
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: "Python 3.12.8, Windows 11 / Ubuntu 24.04, uv 0.5.x"
+    validations:
+      required: true
