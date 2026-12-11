@@ -10,6 +10,15 @@ wheels/
 .venv
 .env
 
+# Tool caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# OS metadata
+.DS_Store
+Thumbs.db
+
 # Local data / model caches
 data/raw/
 data/models/
