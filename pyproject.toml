@@ -9,10 +9,10 @@ dependencies = [
     "uvicorn[standard]>=0.32",
     "pydantic>=2.9",
     "pydantic-settings>=2.6",
-    "qdrant-client>=1.12",
     "fastembed>=0.4.2",
     "openai>=1.54",
     "flashrank>=0.2.10",
+    "pinecone>=5.4",
 ]
 
 [dependency-groups]
