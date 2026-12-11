@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Index The Rust Book, rustdoc JSON, or a Markdown directory into Qdrant.
+"""Index The Rust Book, rustdoc JSON, or a Markdown directory into Pinecone.
 
 Examples:
     uv run python scripts/ingest_docs.py book --fetch
@@ -22,7 +22,7 @@ from app.config import get_settings  # noqa: E402
 from app.ingestion.indexer import (  # noqa: E402
     EmbeddingProvider,
     Indexer,
-    create_qdrant_client,
+    create_pinecone_client,
 )
 from app.ingestion.markdown_parser import (  # noqa: E402
     parse_markdown_file,
@@ -61,7 +61,7 @@ def _print_summary(chunks: list[DocumentChunk]) -> None:
 
 def _index(chunks: list[DocumentChunk], *, recreate: bool, batch_size: int) -> None:
     settings = get_settings()
-    client = create_qdrant_client(settings)
+    client = create_pinecone_client(settings)
     embeddings = EmbeddingProvider(settings)
     indexer = Indexer(settings, client, embeddings)
 
@@ -71,9 +71,9 @@ def _index(chunks: list[DocumentChunk], *, recreate: bool, batch_size: int) -> N
         indexed = indexer.upsert(chunks, delete_existing=True, batch_size=batch_size)
         after = indexer.count()
         logger.info(
-            "Done. Upserted %s chunks into '%s' (%s -> %s points).",
+            "Done. Upserted %s chunks into '%s' (%s -> %s vectors).",
             indexed,
-            settings.qdrant_collection,
+            settings.pinecone_index,
             before,
             after,
         )
@@ -82,10 +82,12 @@ def _index(chunks: list[DocumentChunk], *, recreate: bool, batch_size: int) -> N
 
 
 def _add_common(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--recreate", action="store_true", help="Drop and rebuild the collection")
+    parser.add_argument("--recreate", action="store_true", help="Delete and rebuild the index")
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--max-chars", type=int, default=1_400)
-    parser.add_argument("--dry-run", action="store_true", help="Parse only; do not touch Qdrant")
+    parser.add_argument(
+        "--dry-run", action="store_true", help="Parse only; do not write to Pinecone"
+    )
 
 
 def cmd_book(args: argparse.Namespace) -> int:

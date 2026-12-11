@@ -1,35 +1,55 @@
-"""Dense + sparse embedding generation and Qdrant indexing."""
+"""Dense + sparse embedding generation and Pinecone indexing."""
 
 from __future__ import annotations
 
 import logging
 import threading
+import time
 import uuid
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 
-from qdrant_client import QdrantClient, models
+from pinecone import Pinecone, ServerlessSpec
+from pinecone.errors import NotFoundError
 
 from app.config import Settings
 from app.models.schemas import DocumentChunk
 
 logger = logging.getLogger(__name__)
 
-DENSE_VECTOR = "dense"
-SPARSE_VECTOR = "sparse"
+READY_TIMEOUT_SECONDS = 180
+READY_POLL_SECONDS = 2
+DEFAULT_NAMESPACE = ""
 
 
-def create_qdrant_client(settings: Settings) -> QdrantClient:
-    """Connect to the configured Qdrant server."""
-    if not settings.qdrant_url:
+@dataclass(frozen=True)
+class SparseVector:
+    """Sparse term weights, stored alongside the dense vector in Pinecone."""
+
+    indices: list[int]
+    values: list[float]
+
+
+def create_pinecone_client(settings: Settings) -> Pinecone:
+    """Connect to Pinecone."""
+    if not settings.pinecone_api_key:
         raise RuntimeError(
-            "QDRANT_URL is required. Point it at your Qdrant service, for example "
-            "https://your-cluster.cloud.qdrant.io:6333, and set QDRANT_API_KEY if needed."
+            "PINECONE_API_KEY is required. Create an API key in the Pinecone console, "
+            "then set PINECONE_API_KEY and PINECONE_INDEX in .env."
         )
-    return QdrantClient(
-        url=settings.qdrant_url,
-        api_key=settings.qdrant_api_key or None,
-        timeout=30,
-    )
+    return Pinecone(api_key=settings.pinecone_api_key)
+
+
+def index_exists(client: Pinecone, name: str) -> bool:
+    return bool(client.has_index(name))
+
+
+def count_vectors(client: Pinecone, name: str) -> int:
+    """Total vector count for an index, or 0 when the index is missing."""
+    if not index_exists(client, name):
+        return 0
+    stats = client.index(name=name).describe_index_stats()
+    return int(stats.total_vector_count or 0)
 
 
 class EmbeddingProvider:
@@ -82,7 +102,7 @@ class EmbeddingProvider:
 
     def embed_documents(
         self, texts: Sequence[str]
-    ) -> tuple[list[list[float]], list[models.SparseVector]]:
+    ) -> tuple[list[list[float]], list[SparseVector]]:
         with self._lock:
             dense_vectors = [
                 vector.tolist()
@@ -91,7 +111,7 @@ class EmbeddingProvider:
                 )
             ]
             sparse_vectors = [
-                models.SparseVector(
+                SparseVector(
                     indices=embedding.indices.tolist(),
                     values=embedding.values.tolist(),
                 )
@@ -101,11 +121,11 @@ class EmbeddingProvider:
             ]
         return dense_vectors, sparse_vectors
 
-    def embed_query(self, query: str) -> tuple[list[float], models.SparseVector]:
+    def embed_query(self, query: str) -> tuple[list[float], SparseVector]:
         with self._lock:
             dense = next(iter(self.dense.query_embed(query))).tolist()
             sparse = next(iter(self.sparse.query_embed(query)))
-            sparse_vector = models.SparseVector(
+            sparse_vector = SparseVector(
                 indices=sparse.indices.tolist(),
                 values=sparse.values.tolist(),
             )
@@ -128,7 +148,8 @@ def chunk_uuid(chunk: DocumentChunk) -> str:
 
 
 def chunk_payload(chunk: DocumentChunk) -> dict:
-    return {
+    """Metadata stored with the vector. Pinecone rejects null values."""
+    payload = {
         "text": chunk.text,
         "title": chunk.title,
         "url": chunk.url,
@@ -140,80 +161,105 @@ def chunk_payload(chunk: DocumentChunk) -> dict:
         "version": chunk.version,
         "order": chunk.order,
     }
+    return {key: value for key, value in payload.items() if value is not None}
+
+
+def _wait_until(predicate, *, description: str) -> None:
+    deadline = time.monotonic() + READY_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
+        if predicate():
+            return
+        time.sleep(READY_POLL_SECONDS)
+    raise RuntimeError(f"Timed out after {READY_TIMEOUT_SECONDS}s waiting for {description}.")
 
 
 class Indexer:
     def __init__(
         self,
         settings: Settings,
-        client: QdrantClient,
+        client: Pinecone,
         embeddings: EmbeddingProvider,
     ) -> None:
         self.settings = settings
         self.client = client
         self.embeddings = embeddings
-        self.collection = settings.qdrant_collection
+        self.index_name = settings.pinecone_index
+        self._index = None
+
+    @property
+    def index(self):
+        """Data-plane client, resolved once the index exists."""
+        if self._index is None:
+            self._index = self.client.index(name=self.index_name)
+        return self._index
 
     def collection_exists(self) -> bool:
-        return bool(self.client.collection_exists(self.collection))
+        return index_exists(self.client, self.index_name)
 
     def count(self) -> int:
-        if not self.collection_exists():
-            return 0
-        return int(self.client.count(self.collection, exact=True).count)
+        return count_vectors(self.client, self.index_name)
 
     def ensure_collection(self, recreate: bool = False) -> None:
         exists = self.collection_exists()
         if recreate and exists:
-            logger.info("Recreating collection %s", self.collection)
-            self.client.delete_collection(self.collection)
+            logger.info("Recreating index %s", self.index_name)
+            self.client.delete_index(self.index_name)
+            self._index = None
+            _wait_until(
+                lambda: not self.collection_exists(),
+                description=f"deletion of index '{self.index_name}'",
+            )
             exists = False
         if exists:
             return
 
         dimension = self.embeddings.dimension
-        logger.info("Creating collection %s (dense dim=%s)", self.collection, dimension)
-        self.client.create_collection(
-            collection_name=self.collection,
-            vectors_config={
-                DENSE_VECTOR: models.VectorParams(
-                    size=dimension,
-                    distance=models.Distance.COSINE,
-                )
-            },
-            sparse_vectors_config={
-                SPARSE_VECTOR: models.SparseVectorParams(),
-            },
+        logger.info(
+            "Creating index %s (dense dim=%s, metric=dotproduct, cloud=%s, region=%s)",
+            self.index_name,
+            dimension,
+            self.settings.pinecone_cloud,
+            self.settings.pinecone_region,
         )
-        for field in ("doc_id", "source_type", "crate"):
-            try:
-                self.client.create_payload_index(
-                    collection_name=self.collection,
-                    field_name=field,
-                    field_schema=models.PayloadSchemaType.KEYWORD,
-                    wait=True,
-                )
-            except Exception as exc:
-                logger.debug("Could not create payload index %s: %s", field, exc)
+        self.client.create_index(
+            name=self.index_name,
+            dimension=dimension,
+            metric="dotproduct",
+            spec=ServerlessSpec(
+                cloud=self.settings.pinecone_cloud,
+                region=self.settings.pinecone_region,
+            ),
+        )
+        _wait_until(self._is_ready, description=f"index '{self.index_name}' to become ready")
+        self._index = None
+
+    def _is_ready(self) -> bool:
+        try:
+            return bool(self.client.describe_index(self.index_name).status.ready)
+        except Exception as exc:
+            logger.debug("Index %s is not ready yet: %s", self.index_name, exc)
+            return False
+
+    def _namespace_vector_count(self) -> int:
+        """Vectors in the default namespace, 0 when it does not exist yet."""
+        stats = self.index.describe_index_stats()
+        namespaces = stats.namespaces or {}
+        summary = namespaces.get(DEFAULT_NAMESPACE)
+        return int(summary.vector_count) if summary else 0
 
     def delete_doc_ids(self, doc_ids: Iterable[str]) -> None:
         doc_ids = sorted({doc_id for doc_id in doc_ids if doc_id})
         if not doc_ids or not self.collection_exists():
             return
-        self.client.delete(
-            collection_name=self.collection,
-            points_selector=models.FilterSelector(
-                filter=models.Filter(
-                    must=[
-                        models.FieldCondition(
-                            key="doc_id",
-                            match=models.MatchAny(any=doc_ids),
-                        )
-                    ]
-                )
-            ),
-            wait=True,
-        )
+        # Pinecone creates a namespace on first write and removes it when the last
+        # vector is deleted; deleting from a missing namespace raises a 404.
+        if self._namespace_vector_count() == 0:
+            logger.debug("Namespace %r is empty; nothing to delete", DEFAULT_NAMESPACE)
+            return
+        try:
+            self.index.delete(filter={"doc_id": {"$in": doc_ids}})
+        except NotFoundError as exc:
+            logger.debug("Namespace disappeared before delete: %s", exc)
 
     def upsert(
         self,
@@ -235,22 +281,19 @@ class Indexer:
             texts = [embedding_text(chunk) for chunk in batch]
             dense_vectors, sparse_vectors = self.embeddings.embed_documents(texts)
 
-            points = [
-                models.PointStruct(
-                    id=chunk_uuid(chunk),
-                    vector={
-                        DENSE_VECTOR: dense_vectors[index],
-                        SPARSE_VECTOR: sparse_vectors[index],
+            vectors = [
+                {
+                    "id": chunk_uuid(chunk),
+                    "values": dense_vectors[index],
+                    "sparse_values": {
+                        "indices": sparse_vectors[index].indices,
+                        "values": sparse_vectors[index].values,
                     },
-                    payload=chunk_payload(chunk),
-                )
+                    "metadata": chunk_payload(chunk),
+                }
                 for index, chunk in enumerate(batch)
             ]
-            self.client.upsert(
-                collection_name=self.collection,
-                points=points,
-                wait=True,
-            )
+            self.index.upsert(vectors=vectors)
             logger.info("Indexed %s/%s chunks", min(offset + batch_size, total), total)
 
         return total
