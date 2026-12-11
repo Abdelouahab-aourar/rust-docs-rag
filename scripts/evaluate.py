@@ -25,7 +25,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.config import get_settings  # noqa: E402
-from app.ingestion.indexer import EmbeddingProvider, create_qdrant_client  # noqa: E402
+from app.ingestion.indexer import (  # noqa: E402
+    EmbeddingProvider,
+    create_pinecone_client,
+    index_exists,
+)
 from app.models.schemas import SearchHit  # noqa: E402
 from app.retrieval.hybrid_search import HybridSearcher  # noqa: E402
 from app.retrieval.reranker import Reranker  # noqa: E402
@@ -102,10 +106,10 @@ async def evaluate(args: argparse.Namespace) -> int:
         return 1
 
     settings = get_settings()
-    client = create_qdrant_client(settings)
-    if not client.collection_exists(settings.qdrant_collection):
+    client = create_pinecone_client(settings)
+    if not index_exists(client, settings.pinecone_index):
         print(
-            f"Collection '{settings.qdrant_collection}' does not exist. "
+            f"Index '{settings.pinecone_index}' does not exist. "
             "Ingest docs first."
         )
         client.close()
