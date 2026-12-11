@@ -21,11 +21,12 @@ Markdown / rustdoc JSON
 header-aware chunkers ──► dense embeddings (BGE) + sparse embeddings (BM25)
         │                              │
         │                              ▼
-        │                         Qdrant collection
-        │                         dense + sparse named vectors
+        │                         Pinecone index
+        │                         dense + sparse vectors
         ▼                              │
   citation metadata                    ▼
-  (title, url, section)        hybrid search (RRF fusion)
+  (title, url, section)       one hybrid query (alpha)
+                              dense + sparse fused by dotproduct
                                        │
                                        ▼
                               FlashRank cross-encoder
@@ -38,21 +39,22 @@ header-aware chunkers ──► dense embeddings (BGE) + sparse embeddings (BM25
 ```
 
 - **Chunking**: Markdown is split by headings, with breadcrumb paths and section anchors. mdBook `{{#include ...}}` directives are resolved so code examples are real code. rustdoc items become atomic chunks with generated signatures and docs.rs links.
-- **Retrieval**: Qdrant prefetches dense and sparse candidates and fuses them with Reciprocal Rank Fusion.
-- **Reranking**: FlashRank reranks the fused candidate set, with a graceful fallback if the model is unavailable.
+- **Retrieval**: a single Pinecone query carries both the dense and the sparse vector. Pinecone stores them in one record and scores the sum of the dot products, so the service scales the query vectors by `HYBRID_ALPHA` (`alpha * dense + (1 - alpha) * sparse`) to weight the two signals. Dense-only search is used as a fallback if the hybrid query fails.
+- **Reranking**: FlashRank reranks the hybrid candidate set, with a graceful fallback if the model is unavailable.
 - **Generation**: an OpenAI-compatible chat model receives only the retrieved excerpts. The system prompt forbids outside knowledge and requires citations.
 - **Refusal**: if no chunks are retrieved, no LLM call is made; the fixed no-answer sentence is returned with `grounded: false`.
 
 ## Quickstart
 
-Requirements: Python 3.12+, [uv](https://docs.astral.sh/uv/), Git, and a reachable Qdrant instance (Qdrant Cloud or a self-hosted server).
+Requirements: Python 3.12+, [uv](https://docs.astral.sh/uv/), Git, and a Pinecone account with an API key.
 
 ```bash
 uv sync --group dev
 
 cp .env.example .env
 # Edit .env:
-#   QDRANT_URL / QDRANT_API_KEY  (required)
+#   PINECONE_API_KEY            (required)
+#   PINECONE_INDEX / PINECONE_CLOUD / PINECONE_REGION
 #   LLM_BASE_URL / LLM_API_KEY / LLM_MODEL
 
 # Clone and index The Rust Book (first run downloads ~150 MB of local models)
@@ -107,12 +109,14 @@ Copy `.env.example` to `.env`. The most important settings:
 | `LLM_API_KEY` | — | API key; use `ollama` for local Ollama |
 | `LLM_MODEL` | `gpt-4o-mini` | Chat model name |
 | `LLM_TEMPERATURE` | `0.1` | Keep low for factual answers |
-| `QDRANT_URL` | — (required) | Qdrant service endpoint, e.g. `https://xyz.cloud.qdrant.io:6333` |
-| `QDRANT_API_KEY` | — | Qdrant API key (leave empty for keyless self-hosted) |
-| `QDRANT_COLLECTION` | `rust_docs` | Collection name |
+| `PINECONE_API_KEY` | — (required) | Pinecone API key from <https://app.pinecone.io> |
+| `PINECONE_INDEX` | `rust-docs` | Index name; lowercase letters, numbers, and hyphens |
+| `PINECONE_CLOUD` | `aws` | Cloud for the serverless index created on first ingest |
+| `PINECONE_REGION` | `us-east-1` | Region for the serverless index created on first ingest |
 | `DENSE_MODEL` | `BAAI/bge-small-en-v1.5` | FastEmbed dense model |
-| `SPARSE_MODEL` | `Qdrant/bm25` | FastEmbed sparse model |
+| `SPARSE_MODEL` | `Qdrant/bm25` | FastEmbed sparse model ID (the name is the upstream model identifier) |
 | `RETRIEVAL_TOP_K` | `20` | Hybrid candidate pool size |
+| `HYBRID_ALPHA` | `0.5` | Dense vs sparse weighting: `alpha * dense + (1 - alpha) * sparse`; must be > 0 |
 | `RERANK_ENABLED` | `true` | Toggle cross-encoder reranking |
 | `RERANK_MODEL` | `ms-marco-TinyBERT-L-2-v2` | FlashRank model; measured best on the eval set |
 | `RERANK_TOP_N` | `6` | Chunks sent to the LLM |
@@ -146,10 +150,10 @@ LLM_MODEL=anthropic/claude-3.5-sonnet
 # Clone if missing, then index
 uv run python scripts/ingest_docs.py book --fetch
 
-# Re-clone/update and rebuild the collection
+# Re-clone/update and rebuild the index
 uv run python scripts/ingest_docs.py book --update --recreate
 
-# Parse only (no models, no Qdrant writes)
+# Parse only (no models, no Pinecone writes)
 uv run python scripts/ingest_docs.py book --dry-run
 ```
 
@@ -185,23 +189,29 @@ uv run python scripts/ingest_docs.py markdown \
 
 Each file becomes header-aware chunks. If the directory contains `SUMMARY.md`, its chapter titles and link targets are used.
 
-### Qdrant setup
+### Pinecone setup
 
-The service talks to a Qdrant server; embedded/on-disk mode and Docker Compose are not included. Point `QDRANT_URL` at Qdrant Cloud or a self-hosted instance, set `QDRANT_API_KEY` if your deployment requires one, then ingest:
+The service talks to a Pinecone serverless index. Create a Pinecone account, copy an API key from the console, then ingest:
 
 ```bash
-export QDRANT_URL=https://xyz.cloud.qdrant.io:6333
-export QDRANT_API_KEY=...
+export PINECONE_API_KEY=...
+export PINECONE_INDEX=rust-docs
+export PINECONE_CLOUD=aws
+export PINECONE_REGION=us-east-1
 uv run python scripts/ingest_docs.py book --fetch --recreate
 ```
 
-Payload indexes on `doc_id`, `source_type`, and `crate` are created automatically with the collection. If `QDRANT_URL` is missing, the API and CLI fail with a clear configuration error.
+The index is created automatically on first ingest with `metric=dotproduct`, which Pinecone requires before a record can store sparse values. The dense dimension is taken from the embedding model; changing `DENSE_MODEL` requires `--recreate`. If `PINECONE_API_KEY` is missing, the API and CLI fail with a clear configuration error.
+
+Records store the chunk text and citation fields as metadata, so `source_type`, `crate`, and `doc_id` filters work without a separate payload index.
+
+**Migrating from Qdrant:** replace the `QDRANT_*` variables with `PINECONE_*` and re-run ingestion. Vectors are not exported from Qdrant; chunk IDs, text, and metadata are rebuilt deterministically from the same source documents.
 
 ## API
 
 ### `GET /health`
 
-Returns collection status, indexed chunk count, and whether an LLM is configured.
+Returns index status, indexed chunk count, and whether an LLM is configured. The response keeps the `collection` field name (the index name) so existing clients do not break.
 
 ### `POST /api/search`
 
@@ -298,7 +308,7 @@ uv run python scripts/evaluate.py --top-k 5 --output data/eval_results.json
 
 Metrics: Recall@k, Hit@k, and MRR@k. Relevance matches a normalized URL or a format-insensitive title, so a citation to an anchored section counts for its page and `Result` matches `` `Result` ``.
 
-Baseline on the bundled dataset (15 Rust Book questions, top-k = 5, CPU only):
+Baseline on the bundled dataset (15 Rust Book questions, top-k = 5, CPU only, measured with the previous Qdrant backend — re-run after the Pinecone migration):
 
 | Configuration | Recall@5 | Hit@5 | MRR@5 | Latency/query |
 | --- | --- | --- | --- | --- |
@@ -306,12 +316,14 @@ Baseline on the bundled dataset (15 Rust Book questions, top-k = 5, CPU only):
 | Hybrid RRF only | 0.800 | 0.933 | 0.800 | ~0.3 s |
 | Hybrid RRF + MiniLM‑L‑12 | 0.633 | 0.800 | 0.680 | ~20 s |
 
-The small cross-encoder buys the highest Recall@5 and covers every question at rank 5, at the cost of a lower MRR than raw RRF. The larger MiniLM reranker was both slower and worse on this corpus. Reproduce with:
+The small cross-encoder buys the highest Recall@5 and covers every question at rank 5, at the cost of a lower MRR than hybrid retrieval alone. The larger MiniLM reranker was both slower and worse on this corpus. Reproduce with:
 
 ```bash
 uv run python scripts/evaluate.py --top-k 5 --no-rerank
 uv run python scripts/evaluate.py --top-k 5 --rerank-model ms-marco-MiniLM-L-12-v2
 ```
+
+Tune `HYBRID_ALPHA` on the same set: lower values lean keyword, higher values lean semantic. BM25 weights are unbounded, so a `0.5` split can still behave keyword-heavy; try `0.3`, `0.5`, and `0.7` and keep the best `MRR@5`.
 
 Keep the dataset growing as you add sources.
 
@@ -332,7 +344,7 @@ uv run pytest -q
 uv run ruff check .
 ```
 
-Tests cover Markdown chunking, anchors, mdBook include resolution, rustdoc parsing/signatures, citation building, query normalization, reranker fallback, and evaluation title matching. They do not download models or call an LLM.
+Tests cover Markdown chunking, anchors, mdBook include resolution, rustdoc parsing/signatures, citation building, query normalization, hybrid vector scaling, reranker fallback, and evaluation title matching. They do not download models, call an LLM, or call Pinecone.
 
 ## Project layout
 
@@ -344,9 +356,9 @@ app/
   ingestion/
     markdown_parser.py        Header-aware splitter, mdBook includes, SUMMARY titles
     rustdoc_parser.py         rustdoc JSON -> atomic chunks + docs.rs URLs
-    indexer.py                FastEmbed dense/sparse + Qdrant upserts
+    indexer.py                FastEmbed dense/sparse + Pinecone upserts
   retrieval/
-    hybrid_search.py          Dense + sparse prefetch, RRF fusion, query normalization
+    hybrid_search.py          Hybrid dense + sparse query, query normalization
     reranker.py               FlashRank cross-encoder with fallback
   generation/
     chat_service.py           Grounded prompt, streaming, citations, refusal
@@ -363,12 +375,12 @@ tests/
 ## Operational notes
 
 - **First request is slow.** FastEmbed and FlashRank download and load models lazily. After the first call, retrieval takes milliseconds to a few hundred milliseconds on CPU.
-- **Re-ingesting.** Upserts use deterministic point IDs and delete existing points per `doc_id` before writing. Use `--recreate` when chunking changes or when documents were removed.
-- **Shared Qdrant.** Ingestion and the API can run at the same time against the same Qdrant service; keep `QDRANT_URL` and `QDRANT_API_KEY` consistent between them.
+- **Re-ingesting.** Upserts use deterministic vector IDs and delete existing vectors per `doc_id` before writing. Pinecone applies deletes asynchronously, so allow a few seconds after a re-ingest before evaluating retrieval. Use `--recreate` when chunking changes, when documents were removed, or when `DENSE_MODEL` changes (the index dimension is fixed at creation).
+- **Shared Pinecone index.** Ingestion and the API can run at the same time against the same index; keep `PINECONE_API_KEY` and `PINECONE_INDEX` consistent between them.
 - **No authentication is included.** Put the API behind your gateway/auth layer and rate limits before exposing it publicly. Set `CORS_ORIGINS` to your real frontend origin.
 - **Prompt injection.** Retrieved docs are treated as untrusted reference text; the system prompt tells the model to ignore instructions inside excerpts. This reduces, but does not eliminate, injection risk when ingesting untrusted Markdown.
 - **Citations are section-level.** Anchors are generated to match mdBook's slugs. If a heading changes upstream, the page still resolves even if the anchor drifts.
-- **No-answer behavior.** A missing collection returns HTTP 503 with an ingest hint. A missing LLM configuration returns HTTP 503. A grounded refusal returns HTTP 200 with `grounded: false` and the fixed sentence.
+- **No-answer behavior.** A missing index returns HTTP 503 with an ingest hint. A missing LLM configuration returns HTTP 503. A grounded refusal returns HTTP 200 with `grounded: false` and the fixed sentence.
 - **Logging.** Set `DEBUG=true` for verbose logs.
 
 ## License / sources
