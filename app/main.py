@@ -15,7 +15,12 @@ from app.generation.chat_service import (
     LLMError,
     LLMNotConfiguredError,
 )
-from app.ingestion.indexer import EmbeddingProvider, create_qdrant_client
+from app.ingestion.indexer import (
+    EmbeddingProvider,
+    count_vectors,
+    create_pinecone_client,
+    index_exists,
+)
 from app.models.schemas import (
     ChatRequest,
     ChatResponse,
@@ -37,30 +42,31 @@ async def lifespan(app: FastAPI):
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
 
-    qdrant = create_qdrant_client(settings)
+    pinecone = create_pinecone_client(settings)
     embeddings = EmbeddingProvider(settings)
-    searcher = HybridSearcher(settings, qdrant, embeddings)
+    searcher = HybridSearcher(settings, pinecone, embeddings)
     reranker = Reranker(settings)
     chat_service = ChatService(settings, searcher, reranker)
 
     app.state.settings = settings
-    app.state.qdrant = qdrant
+    app.state.pinecone = pinecone
     app.state.embeddings = embeddings
     app.state.searcher = searcher
     app.state.reranker = reranker
     app.state.chat_service = chat_service
 
     logger.info(
-        "Starting %s | collection=%s | qdrant=%s",
+        "Starting %s | index=%s | cloud=%s | region=%s",
         settings.app_name,
-        settings.qdrant_collection,
-        settings.qdrant_url,
+        settings.pinecone_index,
+        settings.pinecone_cloud,
+        settings.pinecone_region,
     )
     try:
         yield
     finally:
         with suppress(Exception):
-            qdrant.close()
+            pinecone.close()
 
 
 settings = get_settings()
@@ -86,17 +92,17 @@ app.add_middleware(
 )
 
 
-def _collection_ready(qdrant, collection: str) -> None:
+def _index_ready(pinecone, index_name: str) -> None:
     try:
-        exists = qdrant.collection_exists(collection)
+        exists = index_exists(pinecone, index_name)
     except Exception as exc:
-        logger.exception("Qdrant is not reachable")
-        raise HTTPException(status_code=503, detail=f"Qdrant is unavailable: {exc}") from exc
+        logger.exception("Pinecone is not reachable")
+        raise HTTPException(status_code=503, detail=f"Pinecone is unavailable: {exc}") from exc
     if not exists:
         raise HTTPException(
             status_code=503,
             detail=(
-                f"Collection '{collection}' is empty or missing. "
+                f"Index '{index_name}' is empty or missing. "
                 "Run `uv run python scripts/ingest_docs.py book --fetch` first."
             ),
         )
@@ -123,21 +129,21 @@ def root() -> dict:
 
 @app.get("/health", response_model=HealthResponse)
 def health(request: Request) -> HealthResponse:
-    qdrant = request.app.state.qdrant
+    pinecone = request.app.state.pinecone
     exists = False
     count = 0
     try:
-        exists = qdrant.collection_exists(settings.qdrant_collection)
+        exists = index_exists(pinecone, settings.pinecone_index)
         if exists:
-            count = int(qdrant.count(settings.qdrant_collection, exact=True).count)
+            count = count_vectors(pinecone, settings.pinecone_index)
     except Exception:
-        logger.exception("Health check could not query Qdrant")
+        logger.exception("Health check could not query Pinecone")
 
     return HealthResponse(
         status="ok" if exists else "degraded",
         app=settings.app_name,
         version=settings.app_version,
-        collection=settings.qdrant_collection,
+        collection=settings.pinecone_index,
         collection_exists=exists,
         indexed_chunks=count,
         llm_configured=settings.llm_configured,
@@ -148,8 +154,8 @@ def health(request: Request) -> HealthResponse:
 @app.post(f"{settings.api_prefix}/search", response_model=SearchResponse)
 async def search(payload: SearchRequest, request: Request) -> SearchResponse:
     started = time.perf_counter()
-    qdrant = request.app.state.qdrant
-    _collection_ready(qdrant, settings.qdrant_collection)
+    pinecone = request.app.state.pinecone
+    _index_ready(pinecone, settings.pinecone_index)
 
     searcher: HybridSearcher = request.app.state.searcher
     reranker: Reranker = request.app.state.reranker
@@ -177,8 +183,8 @@ async def search(payload: SearchRequest, request: Request) -> SearchResponse:
 
 @app.post(f"{settings.api_prefix}/chat", response_model=ChatResponse)
 async def chat(payload: ChatRequest, request: Request) -> ChatResponse:
-    qdrant = request.app.state.qdrant
-    _collection_ready(qdrant, settings.qdrant_collection)
+    pinecone = request.app.state.pinecone
+    _index_ready(pinecone, settings.pinecone_index)
 
     service: ChatService = request.app.state.chat_service
     try:
@@ -194,8 +200,8 @@ async def chat(payload: ChatRequest, request: Request) -> ChatResponse:
 
 @app.post(f"{settings.api_prefix}/chat/stream")
 async def chat_stream(payload: ChatRequest, request: Request):
-    qdrant = request.app.state.qdrant
-    _collection_ready(qdrant, settings.qdrant_collection)
+    pinecone = request.app.state.pinecone
+    _index_ready(pinecone, settings.pinecone_index)
 
     service: ChatService = request.app.state.chat_service
 
