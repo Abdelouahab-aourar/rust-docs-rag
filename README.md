@@ -26,6 +26,40 @@ A grounded retrieval-augmented generation API over the official Rust documentati
 
 ---
 
+## Web UI
+
+A companion Next.js chat client consumes this API. It streams answers token by
+token over the `POST /api/chat/stream` SSE endpoint, turns every `[n]` marker
+into a link to the exact documentation page, and lists the cited sources under
+each answer. There is no auth and no server-side session: the client is a thin
+consumer of the contract documented below.
+
+<img src="docs/screenshots/01-landing.png" alt="Rust Docs chat landing screen with a gear logo and four suggested questions" width="820" />
+
+### Grounded answers with code
+
+<img src="docs/screenshots/02-struct-definition.png" alt="Answer to 'How do I define a struct in Rust and instantiate it?' with two Rust code blocks, inline citation chips and linked source cards" width="820" />
+
+*Every claim carries a `[n]` marker that links back to the Rust Book section it came from.*
+
+### Inline citations and sources
+
+<img src="docs/screenshots/03-string-vs-str.png" alt="Answer comparing String and &amp;str with citation chips and four source cards" width="820" />
+
+*Citation chips open the cited page; the cards below the answer repeat the title, section and source for each one.*
+
+### Markdown rendering
+
+<img src="docs/screenshots/04-comparison-table.png" alt="Answer rendered as a comparison table between String and &amp;str" width="820" />
+
+*Tables, lists, inline code and fenced Rust blocks are rendered while the answer streams.*
+
+### Refusal
+
+<img src="docs/screenshots/05-refusal.png" alt="Refusal for an off-topic question: I couldn't find this in the official Rust documentation" width="820" />
+
+*Questions the docs do not cover return the fixed no-answer sentence with `grounded: false`.*
+
 ## How it works
 
 ```
