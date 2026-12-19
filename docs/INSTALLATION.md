@@ -33,7 +33,7 @@ Minimum configuration:
 
 ```dotenv
 PINECONE_API_KEY=your-pinecone-key
-PINECONE_INDEX=rust-docs-rag
+PINECONE_INDEX=rust-docs
 PINECONE_CLOUD=aws
 PINECONE_REGION=us-east-1
 
@@ -134,7 +134,7 @@ curl -s http://localhost:8000/health
   "status": "ok",
   "app": "Rust Docs RAG",
   "version": "0.1.0",
-  "collection": "rust-docs-rag",
+  "collection": "rust-docs",
   "collection_exists": true,
   "indexed_chunks": 1234,
   "llm_configured": true,

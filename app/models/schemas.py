@@ -18,7 +18,6 @@ class DocumentChunk(BaseModel):
     crate: str | None = None
     version: str | None = None
     order: int = 0
-    chunk_id: str | None = None
 
 
 class SearchFilters(BaseModel):

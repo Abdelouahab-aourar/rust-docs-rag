@@ -147,8 +147,7 @@ record:
 }
 ```
 
-- **ID** — `chunk_id` when the parser sets one, otherwise UUIDv5 over
-  `source_type|doc_id|url|order`. Deterministic IDs make re-ingestion idempotent.
+- **ID** — UUIDv5 over `source_type|doc_id|url|order`. Deterministic IDs make re-ingestion idempotent.
 - **Dense values** — BGE embeddings of the title/section breadcrumb plus the chunk
   text, so a chunk is retrievable by its heading even when the body never repeats
   it.
@@ -171,7 +170,7 @@ Pinecone stores dense and sparse values in one record and scores `dot(dense)` +
 `HYBRID_ALPHA` instead of fusing two result lists client-side.
 
 - **Why** — one network round trip, native filtering, and no rank-fusion
-  bookkeeping. It replaced the earlier Qdrant RRF implementation.
+  bookkeeping.
 - **Tradeoff** — RRF normalizes ranks and is insensitive to score scale; alpha
   weighting is not. BM25 weights are unbounded, so `0.5` can still behave
   keyword-heavy. `HYBRID_ALPHA` is therefore a tuning knob, not a constant, and
@@ -276,9 +275,8 @@ through the same searcher and reranker, then reports:
 - **MRR@k** — mean reciprocal rank of the first relevant hit.
 
 Relevance matches a normalized URL (anchors ignored) or a format-insensitive
-title. The bundled set has 15 Rust Book questions and the numbers in the README
-were measured on the previous Qdrant backend; re-run them after any retrieval
-change and update the table.
+title. The bundled set has 15 Rust Book questions; run the script against your
+own index and update the table when you change retrieval or models.
 
 ## Known limitations
 
@@ -296,8 +294,8 @@ change and update the table.
 ## Extension points
 
 - **New source** — implement a parser that emits `DocumentChunk[]`, add a CLI
-  subcommand, and extend the eval set. Give chunks stable IDs as described in the
-  indexing lifecycle above.
+  subcommand, and extend the eval set. Keep chunk URLs and order deterministic as
+  described in the indexing lifecycle above.
 - **Different embedding model** — change `DENSE_MODEL`, `--recreate`, then re-run
   the evaluation. FastEmbed must support the model.
 - **Different fusion** — `hybrid_scale()` is the single place that weights the two

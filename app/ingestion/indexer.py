@@ -141,8 +141,6 @@ def embedding_text(chunk: DocumentChunk) -> str:
 
 
 def chunk_uuid(chunk: DocumentChunk) -> str:
-    if chunk.chunk_id:
-        return chunk.chunk_id
     key = f"{chunk.source_type}|{chunk.doc_id}|{chunk.url}|{chunk.order}"
     return str(uuid.uuid5(uuid.NAMESPACE_URL, key))
 

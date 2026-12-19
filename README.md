@@ -253,8 +253,6 @@ The index is created automatically on first ingest with `metric=dotproduct`, whi
 
 Records store the chunk text and citation fields as metadata, so `source_type`, `crate`, and `doc_id` filters work without a separate payload index.
 
-**Migrating from Qdrant:** replace the `QDRANT_*` variables with `PINECONE_*` and re-run ingestion. Vectors are not exported from Qdrant; chunk IDs, text, and metadata are rebuilt deterministically from the same source documents.
-
 ## API
 
 ### `GET /health`
@@ -356,19 +354,13 @@ uv run python scripts/evaluate.py --top-k 5 --output data/eval_results.json
 
 Metrics: Recall@k, Hit@k, and MRR@k. Relevance matches a normalized URL or a format-insensitive title, so a citation to an anchored section counts for its page and `Result` matches `` `Result` ``.
 
-Baseline on the bundled dataset (15 Rust Book questions, top-k = 5, CPU only, measured with the previous Qdrant backend — re-run after the Pinecone migration):
-
-| Configuration | Recall@5 | Hit@5 | MRR@5 | Latency/query |
-| --- | --- | --- | --- | --- |
-| Hybrid RRF + TinyBERT (default) | 0.833 | 1.000 | 0.722 | ~0.8 s |
-| Hybrid RRF only | 0.800 | 0.933 | 0.800 | ~0.3 s |
-| Hybrid RRF + MiniLM‑L‑12 | 0.633 | 0.800 | 0.680 | ~20 s |
-
-The small cross-encoder buys the highest Recall@5 and covers every question at rank 5, at the cost of a lower MRR than hybrid retrieval alone. The larger MiniLM reranker was both slower and worse on this corpus. Reproduce with:
+To measure retrieval on your own index and model configuration:
 
 ```bash
+uv run python scripts/evaluate.py --top-k 5
 uv run python scripts/evaluate.py --top-k 5 --no-rerank
-uv run python scripts/evaluate.py --top-k 5 --rerank-model ms-marco-MiniLM-L-12-v2
+uv run python scripts/evaluate.py --top-k 5 --rerank-model ms-marco-TinyBERT-L-2-v2
+uv run python scripts/evaluate.py --top-k 5 --output data/eval_results.json
 ```
 
 Tune `HYBRID_ALPHA` on the same set: lower values lean keyword, higher values lean semantic. BM25 weights are unbounded, so a `0.5` split can still behave keyword-heavy; try `0.3`, `0.5`, and `0.7` and keep the best `MRR@5`.

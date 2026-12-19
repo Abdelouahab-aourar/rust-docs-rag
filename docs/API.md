@@ -41,7 +41,7 @@ Pinecone is unreachable: it reports `degraded` instead.
   "status": "ok",
   "app": "Rust Docs RAG",
   "version": "0.1.0",
-  "collection": "rust-docs-rag",
+  "collection": "rust-docs",
   "collection_exists": true,
   "indexed_chunks": 1234,
   "llm_configured": true,
